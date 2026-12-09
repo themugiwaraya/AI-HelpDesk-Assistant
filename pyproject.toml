@@ -1,0 +1,16 @@
+[project]
+name = "ai-helpdesk-assistant"
+version = "0.1.0"
+description = "Intelligent IT HelpDesk Assistant MVP powered by FastAPI, Streamlit, and Google Gemini API"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra -q"
+pythonpath = ["."]

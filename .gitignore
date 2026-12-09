@@ -1,0 +1,54 @@
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*
+secrets.json
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Logs
+*.log
+logs/
+
+# Source case study / assignment documents
+*.pdf
+*.docx
+*.doc
+*.pptx
+*кейс*
+*задание*
+case_study*
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
