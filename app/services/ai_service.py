@@ -21,6 +21,7 @@ from google.genai import types
 from pydantic import ValidationError
 
 from app.config import Settings, load_settings
+from app.masking import mask_sensitive_data
 from app.metrics import ProcessMetrics
 from app.exceptions import (
     ConfigurationError,
@@ -457,7 +458,8 @@ class AIService:
 
     async def analyze(self, description: str) -> AIAnalysis:
         """Analyze a HelpDesk ticket description and return a validated AIAnalysis."""
-        user_message = build_user_message(description)
+        masked_description = mask_sensitive_data(description)
+        user_message = build_user_message(masked_description)
         client = self._get_client()
         config = self._build_generation_config()
 

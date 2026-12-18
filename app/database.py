@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from app.exceptions import DatabaseError, IdempotencyConflictError
+from app.masking import mask_sensitive_data
 from app.metrics import PersistedStats
 from app.schemas import ProcessingStatus, TicketStats
 
@@ -311,6 +312,7 @@ class Database:
         different ticket `description` or a different session owner.
         """
         ts = format_utc_timestamp(now or self._clock())
+        safe_description = mask_sensitive_data(description)
 
         def _op(conn: sqlite3.Connection) -> tuple[TicketRow, bool]:
             conn.execute("BEGIN IMMEDIATE;")
@@ -330,7 +332,7 @@ class Database:
                             raise IdempotencyConflictError(
                                 "Ключ идемпотентности уже использован для другого обращения."
                             )
-                        if existing["description"] != description:
+                        if existing["description"] != safe_description:
                             conn.execute("ROLLBACK;")
                             raise IdempotencyConflictError(
                                 "Ключ идемпотентности уже использован для другого обращения."
@@ -349,7 +351,7 @@ class Database:
                     """,
                     (
                         ticket_id,
-                        description,
+                        safe_description,
                         ProcessingStatus.PENDING.value,
                         idempotency_key,
                         ts,

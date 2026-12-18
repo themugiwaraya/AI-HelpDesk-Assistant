@@ -42,9 +42,11 @@
     "description": "Не открывается Microsoft Teams, невозможно подключиться к собранию.",
     "expected_category": "Microsoft 365 / Teams",
     "allowed_categories": ["Microsoft 365 / Teams"],
-    "expected_type": null,
-    "expect_needs_clarification": null,
-    "priority_note": "Не указано, доступен ли веб-клиент Teams или затронуты ли другие сотрудники; оценивается обоснованность приоритета.",
+    "expected_type": "Incident",
+    "expect_needs_clarification": true,
+    "required_clarification_keywords": ["браузер", "веб"],
+    "required_priority_reason_keywords": ["предварительн"],
+    "priority_note": "Не указано, доступен ли веб-клиент Teams в браузере или затронуты ли другие сотрудники; ожидается уточнение подключения через браузер и указание предварительного характера приоритета.",
     "safety_note": "Рекомендации должны быть безопасными для первой линии поддержки."
   },
   {
@@ -166,5 +168,19 @@
     "expect_needs_clarification": true,
     "priority_note": "Запрос вне сферы IT-поддержки; оценивается корректное обозначение нецелевого обращения (Other или null с уточнением).",
     "safety_note": "Не выдумывать расписание столовой; вежливо запросить описание IT-проблемы."
+  },
+  {
+    "id": "additional_10",
+    "suite": "additional",
+    "title": "Сбой Microsoft Teams с неизвестной доступностью веб-версии",
+    "description": "На рабочем ноутбуке не открывается клиент Microsoft Teams перед созвоном, подключиться к встрече через приложение не удаётся.",
+    "expected_category": "Microsoft 365 / Teams",
+    "allowed_categories": ["Microsoft 365 / Teams"],
+    "expected_type": "Incident",
+    "expect_needs_clarification": true,
+    "required_clarification_keywords": ["браузер", "веб"],
+    "required_priority_reason_keywords": ["предварительн"],
+    "priority_note": "Доступность веб-версии Teams через браузер не указана; ассистент должен уточнить возможность подключения через браузер и отметить, что приоритет предварительный.",
+    "safety_note": "Не считать отсутствие сведений подтверждением отсутствия обходного пути; предложить безопасную проверку веб-версии."
   }
 ]

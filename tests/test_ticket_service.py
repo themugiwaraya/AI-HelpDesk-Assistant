@@ -22,6 +22,7 @@ from app.exceptions import (
     TicketAccessDeniedError,
     TicketStateError,
 )
+from app.masking import EMAIL_PLACEHOLDER, PASSWORD_PLACEHOLDER, PHONE_PLACEHOLDER
 from app.metrics import ProcessMetrics
 from app.schemas import (
     AIAnalysis,
@@ -1046,3 +1047,65 @@ async def test_session_isolation_enforced_at_service_layer(tmp_path: Path) -> No
         retried_a = await service.reprocess_ticket(ticket_a_failed.ticket_id, session_id="session-A")
         assert retried_a.processing_status == ProcessingStatus.COMPLETED
         assert retried_a.ticket_id == ticket_a_failed.ticket_id
+
+
+async def test_process_ticket_masks_sensitive_data_before_sqlite_and_gemini(tmp_path: Path) -> None:
+    """Passwords, emails, and phones are masked before SQLite persistence and Gemini calls."""
+    import sqlite3
+
+    db_path = tmp_path / "masked.db"
+    client, models = _make_mock_client(
+        lambda *_args: SimpleNamespace(
+            text=_analysis_json(category=Category.EMAIL_OUTLOOK, priority=Priority.MEDIUM),
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        )
+    )
+    fictional_password = "FakeSecret#2026"
+    fictional_email = "olga.sokolova@fictional-example.ru"
+    fictional_phone = "+7 (999) 888-77-66"
+    raw_description = (
+        f"Не могу войти в Outlook. Почта: {fictional_email}, "
+        f"пароль: {fictional_password}, мой телефон {fictional_phone}."
+    )
+
+    async with Database(db_path) as db:
+        settings = _make_settings(db_path)
+        ai_service = AIService(settings=settings, client=client)
+        service = TicketService(database=db, ai_service=ai_service, settings=settings)
+
+        record = await service.process_ticket(
+            AnalyzeRequest(description=raw_description, idempotency_key="mask-idem-1")
+        )
+        assert record.processing_status == ProcessingStatus.COMPLETED
+        for secret in (fictional_password, fictional_email, fictional_phone):
+            assert secret not in record.description
+        assert PASSWORD_PLACEHOLDER in record.description
+        assert EMAIL_PLACEHOLDER in record.description
+        assert PHONE_PLACEHOLDER in record.description
+
+        # Verify Gemini request received masked description only.
+        assert len(models.calls) == 1
+        sent_to_llm = models.calls[0]["contents"]
+        for secret in (fictional_password, fictional_email, fictional_phone):
+            assert secret not in sent_to_llm
+        assert PASSWORD_PLACEHOLDER in sent_to_llm
+        assert EMAIL_PLACEHOLDER in sent_to_llm
+        assert PHONE_PLACEHOLDER in sent_to_llm
+
+        # Idempotent replay with the same raw input still succeeds cleanly.
+        replay = await service.process_ticket(
+            AnalyzeRequest(description=raw_description, idempotency_key="mask-idem-1")
+        )
+        assert replay.ticket_id == record.ticket_id
+        assert len(models.calls) == 1
+
+    # Inspect raw SQLite file directly to confirm no unmasked secrets were written to disk.
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute("SELECT description FROM tickets").fetchall()
+        assert len(rows) == 1
+        persisted_description = rows[0][0]
+        for secret in (fictional_password, fictional_email, fictional_phone):
+            assert secret not in persisted_description
+        assert PASSWORD_PLACEHOLDER in persisted_description
+        assert EMAIL_PLACEHOLDER in persisted_description
+        assert PHONE_PLACEHOLDER in persisted_description

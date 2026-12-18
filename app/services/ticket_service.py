@@ -25,6 +25,7 @@ from app.exceptions import (
     TicketNotFoundError,
     TicketStateError,
 )
+from app.masking import mask_sensitive_data
 from app.metrics import MetricsSnapshot, ProcessMetrics
 from app.schemas import (
     AIAnalysis,
@@ -266,12 +267,13 @@ class TicketService:
         else:
             request = AnalyzeRequest.model_validate(payload)
 
-        # Steps 2 & 3: Persist Pending ticket with UUID and check idempotency_key atomically.
+        # Steps 2 & 3: Mask sensitive data, persist Pending ticket with UUID, and check idempotency_key atomically.
+        masked_description = mask_sensitive_data(request.description)
         ticket_uuid = uuid4()
         try:
             row, created_new = await self._database.create_or_get_ticket(
                 ticket_id=str(ticket_uuid),
-                description=request.description,
+                description=masked_description,
                 idempotency_key=request.idempotency_key,
                 session_id=normalized_session,
                 now=self._clock(),

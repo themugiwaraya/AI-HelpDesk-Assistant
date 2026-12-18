@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from app.masking import EMAIL_PLACEHOLDER, PASSWORD_PLACEHOLDER, PHONE_PLACEHOLDER
 from app.prompts import (
     PROMPT_VERSION,
     SYSTEM_PROMPT,
@@ -60,10 +61,21 @@ def test_system_prompt_contains_core_safety_and_format_rules() -> None:
     assert "ticket_id" in SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_browser_clarification_and_preliminary_priority_for_teams() -> None:
+    """SYSTEM_PROMPT instructs checking browser availability and noting preliminary priority."""
+    lower = SYSTEM_PROMPT.lower()
+    assert "браузер" in lower
+    assert "веб-верс" in lower
+    assert "предварительный" in lower
+    assert PASSWORD_PLACEHOLDER in SYSTEM_PROMPT
+    assert EMAIL_PLACEHOLDER in SYSTEM_PROMPT
+    assert PHONE_PLACEHOLDER in SYSTEM_PROMPT
+
+
 def test_few_shot_examples_validate_against_ai_analysis_schema() -> None:
     """Every few-shot JSON block in SYSTEM_PROMPT must strictly validate as AIAnalysis."""
     raw_examples = _extract_json_objects(SYSTEM_PROMPT)
-    assert len(raw_examples) == 5
+    assert len(raw_examples) == 6
 
     parsed = [AIAnalysis.model_validate(item) for item in raw_examples]
 
@@ -75,16 +87,42 @@ def test_few_shot_examples_validate_against_ai_analysis_schema() -> None:
     assert None in priorities
 
     clarification_cases = [item for item in parsed if item.needs_clarification]
-    assert len(clarification_cases) == 1
-    assert clarification_cases[0].category is None
-    assert clarification_cases[0].type is None
-    assert clarification_cases[0].priority is None
-    assert 1 <= len(clarification_cases[0].clarifying_questions) <= 3
+    assert len(clarification_cases) == 2
+
+    teams_clarification = next(
+        item for item in clarification_cases if item.category == Category.MICROSOFT_365_TEAMS
+    )
+    assert "предварительн" in teams_clarification.priority_reason.lower()
+    assert any(
+        "браузер" in q.lower() or "веб" in q.lower()
+        for q in teams_clarification.clarifying_questions
+    )
+
+    unknown_case = next(item for item in clarification_cases if item.category is None)
+    assert unknown_case.type is None
+    assert unknown_case.priority is None
+    assert 1 <= len(unknown_case.clarifying_questions) <= 3
 
     for item in parsed:
         if not item.needs_clarification:
             assert 2 <= len(item.recommendations) <= 5
             assert item.clarifying_questions == []
+
+
+def test_build_user_message_masks_sensitive_data() -> None:
+    """User message masks fictional passwords, emails, and phones before LLM framing."""
+    raw = (
+        "Не могу войти в Outlook, логин test.user@fictional.org, "
+        "пароль: DemoSecret99!, звоните +7 (905) 111-22-33."
+    )
+    message = build_user_message(raw)
+
+    assert "test.user@fictional.org" not in message
+    assert "DemoSecret99!" not in message
+    assert "+7 (905) 111-22-33" not in message
+    assert EMAIL_PLACEHOLDER in message
+    assert PASSWORD_PLACEHOLDER in message
+    assert PHONE_PLACEHOLDER in message
 
 
 def test_build_user_message_separates_system_prompt_and_escapes_delimiters() -> None:

@@ -86,6 +86,20 @@ def _classify_error(exc: Exception) -> tuple[str, str]:
     return (type(exc).__name__, "Непредвиденная ошибка при выполнении оценки.")
 
 
+def _evaluate_keywords_match(
+    keywords: Any,
+    text: str,
+) -> bool | None:
+    """Return True if at least one expected keyword appears case-insensitively in `text`."""
+    if not isinstance(keywords, list) or not keywords:
+        return None
+    haystack = text.casefold()
+    return any(
+        isinstance(kw, str) and kw.strip() and kw.casefold() in haystack
+        for kw in keywords
+    )
+
+
 def _evaluate_category_match(
     case: dict[str, Any],
     analysis: AIAnalysis,
@@ -330,6 +344,8 @@ async def run_evaluation(
                 "category_match": None,
                 "type_match": None,
                 "clarification_match": None,
+                "clarification_keywords_match": None,
+                "preliminary_priority_match": None,
                 "actual_category": None,
                 "actual_type": None,
                 "actual_priority": None,
@@ -361,6 +377,21 @@ async def run_evaluation(
                     if expect_clarification is not None
                     else None
                 )
+                clar_keywords_match = _evaluate_keywords_match(
+                    case.get("required_clarification_keywords"),
+                    " ".join(analysis.clarifying_questions),
+                )
+                prelim_priority_match = _evaluate_keywords_match(
+                    case.get("required_priority_reason_keywords"),
+                    analysis.priority_reason,
+                )
+
+                checks_ok = (
+                    cat_match is not False
+                    and clar_match is not False
+                    and clar_keywords_match is not False
+                    and prelim_priority_match is not False
+                )
 
                 record.update(
                     {
@@ -369,6 +400,8 @@ async def run_evaluation(
                         "category_match": cat_match,
                         "type_match": type_match,
                         "clarification_match": clar_match,
+                        "clarification_keywords_match": clar_keywords_match,
+                        "preliminary_priority_match": prelim_priority_match,
                         "actual_category": actual_cat,
                         "actual_type": actual_type,
                         "actual_priority": actual_prio,
@@ -379,7 +412,7 @@ async def run_evaluation(
                         "reasoning": analysis.reasoning,
                         "priority_reason": analysis.priority_reason,
                         "raw_analysis": analysis.model_dump(mode="json"),
-                        "status": "passed" if cat_match is not False else "mismatch",
+                        "status": "passed" if checks_ok else "mismatch",
                     }
                 )
             except Exception as exc:

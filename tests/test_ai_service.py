@@ -20,6 +20,7 @@ from app.exceptions import (
     LLMResponseError,
     LLMUnavailableError,
 )
+from app.masking import EMAIL_PLACEHOLDER, PASSWORD_PLACEHOLDER, PHONE_PLACEHOLDER
 from app.prompts import SYSTEM_PROMPT, USER_TICKET_TAG
 from app.schemas import AIAnalysis, Category, Priority, TicketType
 from app.services.ai_service import AIService
@@ -539,3 +540,80 @@ async def test_analyze_enforces_concurrency_limit_and_rate_limiter() -> None:
     assert len(results) == 3
     assert models.max_in_flight <= 2
     assert rate_sleeps == [60.0]
+
+
+async def test_analyze_masks_passwords_emails_and_phones_before_sending_to_gemini() -> None:
+    """AIService masks fictional passwords, emails, and phones before calling Gemini API."""
+    client, models = _make_mock_client(
+        lambda *_args: SimpleNamespace(
+            text=_valid_payload_json(),
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        )
+    )
+    service = AIService(settings=_make_settings(), client=client)
+    fictional_ticket = (
+        "Не работает вход в VPN: логин fake.employee@example.org, "
+        "пароль: FakePass!2026, контактный телефон +7 (912) 345-67-89."
+    )
+
+    await service.analyze(fictional_ticket)
+
+    assert len(models.calls) == 1
+    sent_contents = models.calls[0]["contents"]
+    assert "fake.employee@example.org" not in sent_contents
+    assert "FakePass!2026" not in sent_contents
+    assert "+7 (912) 345-67-89" not in sent_contents
+    assert EMAIL_PLACEHOLDER in sent_contents
+    assert PASSWORD_PLACEHOLDER in sent_contents
+    assert PHONE_PLACEHOLDER in sent_contents
+
+
+async def test_analyze_teams_unknown_web_version_clarifies_browser_and_marks_preliminary_priority() -> None:
+    """Teams ticket with unknown web-version availability instructs browser check and preliminary priority."""
+    teams_response_json = json.dumps(
+        {
+            "category": Category.MICROSOFT_365_TEAMS.value,
+            "type": TicketType.INCIDENT.value,
+            "priority": Priority.MEDIUM.value,
+            "recommendations": [
+                "Попробуйте подключиться к собранию через веб-версию Microsoft Teams в браузере.",
+                "Перезапустите десктопный клиент Teams и проверьте подключение к интернету.",
+            ],
+            "reasoning": "Зафиксирован сбой запуска десктопного приложения Microsoft Teams.",
+            "priority_reason": (
+                "Приоритет предварительный: не указано, возможно ли подключение через браузер "
+                "(веб-версию Teams) и затронуты ли другие сотрудники."
+            ),
+            "needs_clarification": True,
+            "clarifying_questions": [
+                "Можете ли вы подключиться к собранию через браузер (веб-версию Microsoft Teams)?",
+                "Проблема воспроизводится только у вас или также у коллег?",
+            ],
+        },
+        ensure_ascii=False,
+    )
+    client, models = _make_mock_client(
+        lambda *_args: SimpleNamespace(
+            text=teams_response_json,
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        )
+    )
+    service = AIService(settings=_make_settings(), client=client)
+
+    result = await service.analyze(
+        "Не открывается Microsoft Teams, невозможно подключиться к собранию."
+    )
+
+    assert len(models.calls) == 1
+    sys_instruction = models.calls[0]["config"].system_instruction
+    assert "браузер" in sys_instruction.lower()
+    assert "предварительный" in sys_instruction.lower()
+
+    assert result.category == Category.MICROSOFT_365_TEAMS
+    assert result.type == TicketType.INCIDENT
+    assert result.needs_clarification is True
+    assert any(
+        "браузер" in q.lower() or "веб" in q.lower()
+        for q in result.clarifying_questions
+    )
+    assert "предварительн" in result.priority_reason.lower()

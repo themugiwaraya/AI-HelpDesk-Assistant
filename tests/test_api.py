@@ -19,6 +19,7 @@ from app.config import Settings
 from app.database import Database
 from app.exceptions import DatabaseError
 from app.main import create_app, get_database, get_settings, get_ticket_service
+from app.masking import EMAIL_PLACEHOLDER, PASSWORD_PLACEHOLDER, PHONE_PLACEHOLDER
 from app.metrics import ProcessMetrics
 from app.schemas import Category, Priority, ProcessingStatus, TicketStatus, TicketType
 from app.services.ai_service import AIService
@@ -696,3 +697,41 @@ def test_get_tickets_history_search_filters_pagination_sorting_and_validation(
         assert test_client.get("/api/tickets", params={"limit": 0}).status_code == 422
         assert test_client.get("/api/tickets", params={"offset": -1}).status_code == 422
         assert test_client.get("/api/tickets", params={"category": "Unknown"}).status_code == 422
+
+
+def test_analyze_api_masks_sensitive_data_in_storage_and_llm_request(tmp_path: Path) -> None:
+    """POST /api/analyze masks fictional passwords, emails, and phones before SQLite and Gemini."""
+    db_path = tmp_path / "api_masked.db"
+    client, models = _make_mock_client(
+        lambda *_args: SimpleNamespace(
+            text=_valid_analysis_json(category=Category.EMAIL_OUTLOOK, priority=Priority.MEDIUM),
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        )
+    )
+    app = create_app(
+        settings=_make_settings(db_path, local_demo_mode=True),
+        ai_client=client,
+    )
+    fictional_payload = (
+        "Ошибка входа в Outlook: адрес test.client@fictional-domain.com, "
+        "пароль: DemoPassword!42, телефон 8-903-111-22-33."
+    )
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/analyze", json={"description": fictional_payload})
+        assert resp.status_code == 200
+        ticket_id = resp.json()["ticket_id"]
+
+        stored_resp = test_client.get(f"/api/tickets/{ticket_id}")
+        assert stored_resp.status_code == 200
+        stored_desc = stored_resp.json()["description"]
+
+        for secret in ("test.client@fictional-domain.com", "DemoPassword!42", "8-903-111-22-33"):
+            assert secret not in stored_desc
+            assert secret not in models.calls[0]["contents"]
+        assert EMAIL_PLACEHOLDER in stored_desc
+        assert PASSWORD_PLACEHOLDER in stored_desc
+        assert PHONE_PLACEHOLDER in stored_desc
+        assert EMAIL_PLACEHOLDER in models.calls[0]["contents"]
+        assert PASSWORD_PLACEHOLDER in models.calls[0]["contents"]
+        assert PHONE_PLACEHOLDER in models.calls[0]["contents"]

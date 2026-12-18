@@ -79,7 +79,7 @@ def _make_mock_service(handler: Any) -> tuple[AIService, _MockModels]:
     return service, models
 
 
-def test_test_cases_json_contains_exact_five_mandatory_and_nine_additional() -> None:
+def test_test_cases_json_contains_exact_five_mandatory_and_ten_additional() -> None:
     """Verify mandatory texts and required additional scenarios exist in test_cases.json."""
     mandatory = load_test_cases(DEFAULT_TEST_CASES_PATH, suite="mandatory")
     additional = load_test_cases(DEFAULT_TEST_CASES_PATH, suite="additional")
@@ -99,8 +99,13 @@ def test_test_cases_json_contains_exact_five_mandatory_and_nine_additional() -> 
         "Microsoft 365 / Teams",
         "IT Services",
     ]
-    assert len(additional) == 9
+    assert len(additional) == 10
     assert any(c["description"] == "Помогите, ничего не работает" for c in additional)
+    teams_case = next(c for c in additional if c["id"] == "additional_10")
+    assert teams_case["expected_category"] == "Microsoft 365 / Teams"
+    assert teams_case["expect_needs_clarification"] is True
+    assert "браузер" in teams_case["required_clarification_keywords"]
+    assert "предварительн" in teams_case["required_priority_reason_keywords"]
 
 
 def test_compute_metrics_does_not_count_errors_as_success() -> None:
@@ -186,3 +191,82 @@ async def test_run_evaluation_saves_partial_results_on_quota_error_without_fakin
     assert second["actual_category"] is None
     assert payload["metrics"]["error_count"] == 1
     assert payload["metrics"]["mandatory_classification_accuracy"] == 0.0
+
+
+async def test_run_evaluation_teams_unknown_web_version_checks_browser_and_preliminary_priority(
+    tmp_path: Path,
+) -> None:
+    """Teams evaluation case with unknown web availability passes only when clarifying browser and noting preliminary priority."""
+    teams_case_path = tmp_path / "teams_case.json"
+    all_cases = load_test_cases(DEFAULT_TEST_CASES_PATH, suite="all")
+    teams_case = [c for c in all_cases if c["id"] == "additional_10"]
+    teams_case_path.write_text(json.dumps(teams_case, ensure_ascii=False), encoding="utf-8")
+
+    # 1. Compliant response: asks about browser access and marks priority as preliminary.
+    good_json = json.dumps(
+        {
+            "category": Category.MICROSOFT_365_TEAMS.value,
+            "type": TicketType.INCIDENT.value,
+            "priority": Priority.MEDIUM.value,
+            "recommendations": [
+                "Попробуйте открыть веб-версию Microsoft Teams в браузере и подключиться к собранию.",
+                "Перезапустите клиент Microsoft Teams.",
+            ],
+            "reasoning": "Не запускается десктопное приложение Microsoft Teams.",
+            "priority_reason": "Приоритет предварительный: доступность веб-версии в браузере не уточнена.",
+            "needs_clarification": True,
+            "clarifying_questions": [
+                "Можете ли вы подключиться к собранию через браузер?"
+            ],
+        },
+        ensure_ascii=False,
+    )
+    good_service, _ = _make_mock_service(
+        lambda *_args: SimpleNamespace(
+            text=good_json,
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        )
+    )
+    good_payload = await run_evaluation(
+        test_cases_path=teams_case_path,
+        results_path=tmp_path / "good_results.json",
+        settings=_make_settings(),
+        ai_service=good_service,
+    )
+    good_rec = good_payload["results"][0]
+    assert good_rec["status"] == "passed"
+    assert good_rec["clarification_match"] is True
+    assert good_rec["clarification_keywords_match"] is True
+    assert good_rec["preliminary_priority_match"] is True
+
+    # 2. Non-compliant response: sets High without browser clarification or preliminary note.
+    bad_json = json.dumps(
+        {
+            "category": Category.MICROSOFT_365_TEAMS.value,
+            "type": TicketType.INCIDENT.value,
+            "priority": Priority.HIGH.value,
+            "recommendations": ["Перезапустите Microsoft Teams."],
+            "reasoning": "Не открывается Microsoft Teams.",
+            "priority_reason": "Пользователь не может подключиться к собранию.",
+            "needs_clarification": False,
+            "clarifying_questions": [],
+        },
+        ensure_ascii=False,
+    )
+    bad_service, _ = _make_mock_service(
+        lambda *_args: SimpleNamespace(
+            text=bad_json,
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        )
+    )
+    bad_payload = await run_evaluation(
+        test_cases_path=teams_case_path,
+        results_path=tmp_path / "bad_results.json",
+        settings=_make_settings(),
+        ai_service=bad_service,
+    )
+    bad_rec = bad_payload["results"][0]
+    assert bad_rec["status"] == "mismatch"
+    assert bad_rec["clarification_match"] is False
+    assert bad_rec["clarification_keywords_match"] is False
+    assert bad_rec["preliminary_priority_match"] is False
